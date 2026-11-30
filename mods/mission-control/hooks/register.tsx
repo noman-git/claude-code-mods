@@ -45,8 +45,10 @@ let isWindows = false
 // WSL runs Linux but draws in a Windows terminal, which shows no pictures either, and its
 // browser is the Windows one. Its paths stay POSIX, so only the drawing side changes.
 let isWsl = false
-// Neither host draws pictures in its terminal: the map is lines in the pane, and a page in the browser.
-const isTextMap = () => isWindows || isWsl
+// Claude Code shows no pictures inside tmux, even in a terminal that draws them.
+let isTmux = false
+// None of these hosts draws pictures in its terminal: the map is lines in the pane, and a page in the browser.
+const isTextMap = () => isWindows || isWsl || isTmux
 
 // Under the cap, the oldest tool calls go first; main and the agents always stay.
 export function cap(list: MissionNode[]) {
@@ -74,6 +76,7 @@ export const register: Register = on => {
     const r = await next(e)
     isWindows = (await $.env.get('OS')) === 'Windows_NT'
     isWsl = !isWindows && (await isWslHost($))
+    isTmux = !isWindows && !isWsl && !!(await $.env.get('TMUX').catch(() => undefined))
     await $.command.register({ name: 'mission', description: 'Open the live map of agents and tool calls; /mission code opens the code map', argumentHint: '[who|code]' }).catch(() => {})
     timer?.cancel()
     timer = $.clock.every(1000, () => {
@@ -424,7 +427,7 @@ async function isWslHost($: EngineInterface) {
 }
 
 async function pagePath($: EngineInterface) {
-  if (isWsl) {
+  if (isWsl || isTmux) {
     const tmp = ((await $.env.get('TMPDIR').catch(() => undefined)) ?? '/tmp').replace(/\/$/, '')
     return `${tmp}/mission-control-map.html` // a POSIX path: openPage hands the browser the Windows form
   }
@@ -462,6 +465,11 @@ async function openPage($: EngineInterface) {
   draw.isPageOpen = true
   draw.error = ''
   const path = await pagePath($)
+  if (isTmux) {
+    const opener = (await $.fs.exists('/usr/bin/open')) ? '/usr/bin/open' : 'xdg-open'
+    await $.process.run([opener, path]).catch(() => {})
+    return
+  }
   // explorer.exe is the Windows one either way, and cannot read a POSIX path: under WSL
   // wslpath turns it into the \\wsl.localhost form a Windows browser opens.
   const win = isWsl ? await toWindowsPath($, path) : path

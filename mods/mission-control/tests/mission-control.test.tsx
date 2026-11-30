@@ -33,7 +33,7 @@ function engine(on: any, opts: { noChrome?: boolean; chromeAt?: string; renderFa
     return (writes[posix(e.path)] = e.text), { value: undefined }
   })
   on('fs.exists', (_$: any, e: any) => ({ value: posix(e.path).endsWith('/bands.json') ? opts.bands !== undefined : opts.chromeAt !== undefined ? e.path === opts.chromeAt : !opts.noChrome }))
-  on('env.get', (_$: any, e: any) => ({ value: opts.env?.[e.name] ?? '/tmp/' }))
+  on('env.get', (_$: any, e: any) => ({ value: opts.env?.[e.name] ?? (e.name === 'TMUX' ? undefined : '/tmp/') }))
   on('process.run', (_$: any, e: any) => {
     runs.push(e.argv)
     if (e.argv[0] === 'wslpath') {
@@ -409,6 +409,22 @@ describe('mission-control', () => {
     const pane = await $.ui.mount({ plugin: 'mission-control', surface: 'terminal', ...PANE } as any)
     expect(await pane.find({ key: 'open' })).toBeUndefined() // nothing to open: the pane shows the map
     expect(runs.some(a => a[0] === 'wslpath')).toBe(false)
+    await pane.unmount()
+  })
+
+  test('inside tmux the code view is lines, and b opens the drawn map in the browser', async ($, on) => {
+    const { runs, writes } = engine(on, { env: { TMUX: '/tmp/tmux-501/default,1,0' } })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/repo' } as any)
+    await $.turn.start({ text: 'fix the login bug', turnId: 't1' } as any)
+    await $.tool.call({ tool: 'Read', file_path: '/repo/src/pages/login.tsx' } as any)
+    await $.command.run({ command: 'mission', args: 'code' } as any)
+    const pane = await $.ui.mount({ plugin: 'mission-control', surface: 'terminal', ...PANE } as any)
+    expect(await pane.find({ type: 'Image' })).toBeUndefined()
+    expect(await pane.find({ type: 'Text', text: /^login\.tsx$/ })).toBeDefined()
+    await pane.press({ key: 'open' })
+    expect(Object.keys(writes)).toContain('/tmp/mission-control-map.html')
+    expect(runs.some(a => a[0] === '/usr/bin/open' && a[1] === '/tmp/mission-control-map.html')).toBe(true)
+    expect(runs.some(a => a[0] === 'explorer.exe' || a[0] === 'wslpath')).toBe(false)
     await pane.unmount()
   })
 
